@@ -1,0 +1,92 @@
+KoolCenter LoginShield Changelog
+===========================================
+1.0.10
+    - icon 默认配色由 navy 换成 sand（砂金底 + 深棕盾），对比度更高、和深色 UI 区分更明显
+
+1.0.9
+    - icon 修复盾牌轮廓的细小缺口：原来是「圆角矩形 ∪ 椭圆」拼装，接缝处两段曲率
+          不匹配会留下台阶。改为单条连续的半宽函数 shield_halfwidth(y)，三段之间
+          值与斜率都连续，右边缘二阶差分突变点为 0
+    - icon 修正顶部圆角：原来按「以中心线为圆心」计算，顶部会鼓成一个圆头；
+          改为以 ±(HW-R) 为圆心，顶部变成正常的圆角矩形收边
+    - icon 12 套配色全部按新轮廓重新生成
+
+1.0.8
+    - ui 设置表头去掉「（点击标签文字查看该项说明）」，改为「LoginShield - 设置」
+    - icon 盾牌再缩短：高度由 72px 降到 65px
+    - icon 整体下移 0.014：上留白 33px、下留白 30px，补偿背景上暗下亮造成的视觉偏移
+    - icon 锁孔改为按盾牌高度比例定位，随盾牌一起移动
+    - icon 配色扩充到 12 套，新增 5 套同色系盾（ice/mint/lilac/honey/coral）
+          与 2 套反差款（slate/sand），盾牌不再是单一白色
+    - icon 盾牌内部加入同色系竖向渐变，避免有色盾牌显得扁平
+
+1.0.7
+    - ui 插件显示名由「LoginShield 登录防护」简化为「LoginShield」（页面标题、菜单、
+          dbus title、安装/卸载提示、诊断报告头同步）
+    - ui 移除封禁列表的「刷新」按钮，改由页面每 10 秒自动轮询 banlist
+    - icon 盾牌结构整体缩短：高度由 86px 降到 72px，上下留白各 28px（原来上 22 / 下 20）
+    - icon 生成器重写为 tools/make_icon.py，内置 7 套配色（navy/teal/steel/violet/graphite/amber/crimson）
+    - docs 新增 docs/ICON.md 说明图标几何与配色，预览图在 docs/icons/
+
+1.0.6
+    - ui 标签简化：「SSH 防护（dropbear）」→「SSH 防护」，「Web 防护（httpd / App）」→「Web 防护」
+    - ui 「重启后保留封禁」更名为「固化封禁」
+    - ui SSH 防护说明只保留首句，去掉固件实现细节（dropbear / OpenSSH / 日志格式）
+    - ui Web 防护说明去掉括号里的日志格式，改为「监控 Web 页面与 App 的登录失败」
+    - ui 固化封禁说明改为「路由或插件重启后仍保持封禁生效」
+
+1.0.5
+    - ui 顶部说明文案精简为「LoginShield：监控 SSH / Web 登录，自动封禁攻击」，
+          结构回退到原来的 SimpleNote + span>a 写法（与 iptvbridge / iptvproxy 一致）
+    - ui 设置项说明回退到固件的 openHint 点击弹窗（与另外两个插件呈现统一）
+    - ui 设置表头恢复为「点击标签文字查看该项说明」
+    - ui 封禁列表高度改为由内容行数决定，去掉固定 210px 与内部滚动
+    - ui 封禁列表去掉表格边框
+    - fix 日志弹窗打开后、内容尚未取到时显示「读取日志中...」，不再是一段空白
+
+1.0.4
+    - ui 顶部说明条改为单行弹性布局，说明文字与「诊断日志」按钮同行，按钮不再换行
+    - ui 设置项说明统一改为鼠标悬停气泡，页面上只保留标签与数量单位，去掉各行解释性文字
+    - ui 设置表头去掉「（点击标签文字查看说明）」
+    - ui 白名单输入框改为固定 10 行高度（168px）
+    - ui 封禁列表固定可视高度（210px）并内部滚动，列宽按比例固定，长文本省略
+    - ui 封禁操作栏改为弹性布局，输入框与按钮不再挤压
+    - fix 诊断日志按钮点击后弹窗延迟：log 命令原来先生成报告再回执，改为先回执再生成
+    - fix 「重启后保留封禁」说明里的路径更正为 /koolshare/configs/loginshield/bans.db
+
+1.0.3
+    - fix 点击开启/关闭/重启后日志弹窗不立即出现：原来先做完整个启停再回执，
+          页面要等操作跑完才收到响应。改为与 IPTV Proxy 一致：先清空日志文件、
+          立即回执，再执行启停，最后写结束标记
+    - fix 同步修正封禁/解封/清空/重启服务命令的同一顺序问题，避免弹窗读到上一次
+          残留的结束标记而立即自动关闭
+
+1.0.2
+    - 规范：config.json.js 补齐 changelog / build_date / link 字段，tags 改为空格分隔
+    - ui：开启/重启/关闭三个按钮改为与 IPTV Proxy 插件同构的显示规则
+          未开启只显示「开启」，已开启显示「重启」与「关闭」；去掉单独的「保存设置」按钮
+    - ui：后端 web_submit 支持 enable=1 开启 / 2 重启 / 0 关闭
+
+1.0.1
+    - 规范：config.json.js 补齐 changelog / build_date / link 字段，tags 改为空格分隔
+    - 规范：新增仓库根 version 文件（第 1 行版本号、第 2 行 md5）
+    - 规范：install.sh 不再硬编码版本兜底值，缺 version 文件直接失败
+    - 规范：版本号统一取自 dbus loginshield_version，移除 loginshield-core.sh 内硬编码
+    - 规范：卸载脚本补齐 softcenter_module_loginshield_md5 清理
+    - 规范：build.py 改为 Python 3，生成根 version 并回写 md5 / changelog / build_date
+    - docs：新增 docs/ 开发文档
+
+1.0.0
+    - feat 类 fail2ban 的登录防爆破：dropbear（SSH）与 httpd（Web / ASUS App）双日志源
+    - feat 滑动窗口失败计数，达到阈值后用专用 iptables 链 LOGINSHIELD 立即封禁
+    - feat 到期自动解封；同一 IP 反复触发时累进封禁，可配置最长封禁
+    - feat IPv4 / IPv6 双栈支持，IPv6 地址全展开规范化
+    - feat 白名单支持 IPv4 / IPv6 CIDR；默认放行内网、本机、链路本地、CGNAT（含 Tailscale）
+    - feat 封禁表持久化到 /koolshare，重启 / 插件重启后自动恢复；时钟未校准则跳过恢复
+    - feat 防火墙自愈：N99 nat-start 补规则，运行中每 30 秒核对一次规则数量
+    - feat perp 托管守护进程；不依赖 tail -F / mkfifo，轮询 syslog 并处理轮转
+    - feat 无 syslog 文件时回退 logread -f（共享内存日志固件）
+    - feat 网页：运行状态、当前封禁、手动永久封禁 / 解封 / 清空、全部设置项、诊断日志
+    - feat 命令行：status / banlist / ban / unban / flush / diag / start / stop
+    - feat 安装 / 卸载脚本；升级保留设置与持久化封禁表
+    - test 真机 53 项核心断言 + 离线安装 / perp 拉起 / 防火墙重启 / 冷启动恢复 / 卸载验证

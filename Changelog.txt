@@ -1,0 +1,16 @@
+KoolCenter LoginShield Changelog
+===========================================
+0.0.1
+    - feat 类 fail2ban 的登录防爆破：监控 SSH（dropbear）与 Web（httpd / ASUS App）登录失败
+    - feat 滑动窗口失败计数，同一来源达到阈值后用专用 iptables 链 LOGINSHIELD 立即封禁
+    - feat 到期自动解封；同一 IP 反复触发时累进封禁，可配置最长封禁时长
+    - feat IPv4 / IPv6 双栈支持，IPv6 地址全展开规范化
+    - feat 白名单支持 IPv4 / IPv6 CIDR；默认放行内网、本机、链路本地与 CGNAT（含 Tailscale）
+    - feat 固化封禁：封禁表写入 /koolshare/configs/loginshield/bans.db，路由或插件重启后仍生效
+    - feat 防火墙自愈：N99 nat-start 钩子补回规则，运行中每 30 秒核对一次规则数量
+    - feat perp 托管守护进程，异常退出自动拉起；轮询 syslog 并处理日志轮转
+    - feat 无 syslog 文件时回退 logread -f（共享内存日志固件）
+    - feat 网页：运行状态、当前封禁列表（自动轮询）、手动封禁 / 解封 / 清空、全部设置项、诊断日志
+    - feat 命令行：status / banlist / ban / unban / flush / diag / start / stop
+    - feat 开启 / 重启 / 关闭三个操作按钮，与软件中心其它插件同一套交互
+    - feat 安装 / 卸载脚本；升级保留设置与持久化封禁表
