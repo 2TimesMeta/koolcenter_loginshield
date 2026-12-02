@@ -9,11 +9,11 @@
 # 兼容 BusyBox ash（华硕官改固件 /koolshare 环境），不依赖 bash、python。
 #
 # 数据布局：
-#   /tmp/loginshield-run/bans.db                当前封禁表（tmpfs，运行态权威数据）
+#   /var/run/loginshield/bans.db                当前封禁表（tmpfs，运行态权威数据）
 #   /koolshare/configs/loginshield/bans.db      持久化封禁表（重启后恢复）
 #   /koolshare/configs/loginshield/history.db   每个 IP 的历史封禁次数（累进封禁）
-#   /tmp/loginshield-run/fail.db                滑动窗口内的失败计数（tmpfs）
-#   /tmp/loginshield-run/{stats,events.log,...} 运行态数据
+#   /var/run/loginshield/fail.db                滑动窗口内的失败计数（tmpfs）
+#   /var/run/loginshield/{stats,events.log,...} 运行态数据
 #
 # 所有写操作由调用方先 ls_lock，避免 daemon、reaper、网页后端互相踩踏。
 #===============================================================================
@@ -21,7 +21,7 @@
 : "${LS_MODULE:=loginshield}"
 LS_KSROOT=${LS_KSROOT:-/koolshare}
 LS_CONFIG_DIR=${LS_CONFIG_DIR:-${LS_KSROOT}/configs/${LS_MODULE}}
-LS_RUNDIR=${LS_RUNDIR:-/tmp/${LS_MODULE}-run}
+LS_RUNDIR=${LS_RUNDIR:-/var/run/${LS_MODULE}}
 # 优先 /tmp（内存日志，当前固件在用）；某些固件把 syslog 持久化到 /jffs
 if [ -z "${LS_SYSLOG:-}" ]; then
 	if [ -f /tmp/syslog.log ]; then
@@ -82,6 +82,56 @@ ls_have() {
 		[ -x "${p}/$1" ] && return 0
 	done
 	return 1
+}
+
+# pidfile 可能残留或被系统复用，发送信号前核对完整脚本参数。
+ls_is_daemon_pid() {
+	local pid="$1"
+	case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+	[ -r "/proc/$pid/cmdline" ] || return 1
+	tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | awk '
+		NR == 1 { shell = ($0 ~ /(^|\/)(a?sh)$/) }
+		NR == 2 { script = ($0 == "/koolshare/scripts/loginshield-daemon.sh") }
+		NR == 3 { run = ($0 == "run") }
+		END { exit !(shell && script && run && NR == 3) }'
+}
+
+ls_stop_daemons() {
+	local sig pid
+	for sig in TERM KILL; do
+		for pid in $(ps | awk '/[l]oginshield-daemon/ {print $1}'); do
+			ls_is_daemon_pid "$pid" && kill -"$sig" "$pid" 2>/dev/null
+		done
+		[ "$sig" != TERM ] || sleep 1
+	done
+	return 0
+}
+
+# 固件可能使用 umask 000。运行状态和持久化封禁表只供插件后端读写。
+ls_private_dirs() {
+	local dir file mode
+	for dir in "$LS_RUNDIR" "$LS_CONFIG_DIR"; do
+		[ ! -L "$dir" ] || return 1
+		(umask 077; mkdir -p "$dir") || return 1
+		mode=$(ls -ldn "$dir" | awk '$3 == 0 {print $1}')
+		[ -n "$mode" ] || return 1
+		[ "$mode" = drwx------ ] || chmod 700 "$dir" || return 1
+	done
+	# 旧包留下的两个数据库可能仍是 0666。仅处理 root 拥有的普通单链接文件。
+	for file in "$LS_PERSIST_DB" "$LS_HIST_DB"; do
+		[ ! -L "$file" ] || return 1
+		[ -e "$file" ] || continue
+		[ -f "$file" ] || return 1
+		mode=$(ls -ln "$file" | awk '$2 == 1 && $3 == 0 {print $1}')
+		[ -n "$mode" ] || return 1
+		[ "$mode" = -rw------- ] || chmod 600 "$file" || return 1
+	done
+}
+ls_read_settings() {
+	local key
+	for key in enable ssh web ignore_lan increment persist maxretry findtime bantime maxbantime maxbans whitelist; do
+		export "loginshield_${key}=$(dbus get "loginshield_$key" 2>/dev/null)"
+	done
 }
 
 ls_is_on() {
@@ -734,7 +784,7 @@ ls_fw_has_iptables() {
 }
 
 ls_fw_has_ip6tables() {
-	ls_have ip6tables && ip6tables -L INPUT >/dev/null 2>&1
+	ls_have ip6tables && ip6tables -n -L INPUT >/dev/null 2>&1
 }
 
 ls_fw_chain_exists() {

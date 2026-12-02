@@ -84,11 +84,11 @@ GET  /_temp/loginshield_log.txt  → 日志弹窗内容（以 LOGINSHIELD_LOG_EN
 | --- | --- |
 | `/koolshare/configs/loginshield/bans.db` | 持久化封禁表 |
 | `/koolshare/configs/loginshield/history.db` | 每 IP 历史封禁次数 |
-| `/tmp/loginshield-run/bans.db` | 运行态权威封禁表 |
-| `/tmp/loginshield-run/fail.db` | 滑动窗口失败计数 |
-| `/tmp/loginshield-run/events.log` | 最近封禁 / 解封事件 |
-| `/tmp/loginshield-run/loginshield.log` | 运行日志（>256KB 轮转） |
-| `/tmp/loginshield-run/daemon.pid` | 守护进程 pid |
+| `/var/run/loginshield/bans.db` | 运行态权威封禁表 |
+| `/var/run/loginshield/fail.db` | 滑动窗口失败计数 |
+| `/var/run/loginshield/events.log` | 最近封禁 / 解封事件 |
+| `/var/run/loginshield/loginshield.log` | 运行日志（>256KB 轮转） |
+| `/var/run/loginshield/daemon.pid` | 守护进程 pid |
 | `/tmp/upload/loginshield_log.txt` | 网页弹窗 / 诊断报告 |
 
 ## 5. 日志解析
@@ -123,7 +123,7 @@ INPUT（第 1 条）
 
 ## 7. 并发与锁
 
-- 文件锁 `/tmp/loginshield-run/lock`，优先 `flock -n`，没有 flock 时退回 `mkdir` 锁；
+- 文件锁 `/var/run/loginshield/lock`，优先 `flock -n`，没有 flock 时退回 `mkdir` 锁；
 - 失败处理、手动封禁/解封、清空、到期解封、`start_nat`、停止撤链都要先拿锁；
 - `status` / `banlist` / `diag` 只读，不加锁；
 - **禁止嵌套加锁**：库函数内部不再调用 `ls_lock`。

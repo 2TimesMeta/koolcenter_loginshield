@@ -46,7 +46,7 @@ loginshield-core.sh ── 被上面两个脚本 source 的公共库
         └─ 锁、日志、事件
 ```
 
-守护进程和网页后端**不共享内存**，只通过 `/tmp/loginshield-run` 下的文件和
+守护进程和网页后端**不共享内存**，只通过 `/var/run/loginshield` 下的文件和
 `flock` 协调。这样 daemon 被 perp 重启、网页并发操作都不会丢状态。
 
 ## 3. 关键取舍
@@ -121,7 +121,7 @@ ip|jail|banned_at|until|fails|manual
 
 - `until=0` 或 `manual=1` 表示永久（手动封禁）。
 - IPv6 统一存全展开形式，避免同一地址多种写法导致重复封禁。
-- 运行态在 `/tmp/loginshield-run/bans.db`；持久化副本在
+- 运行态在 `/var/run/loginshield/bans.db`；持久化副本在
   `/koolshare/configs/loginshield/bans.db`。web/daemon 只把运行态当真，持久化只用于重启恢复。
 
 ### 4.3 历史表 `history.db`（JFFS）
@@ -178,7 +178,7 @@ INPUT (第 1 条)
 
 ## 7. 并发与锁
 
-- 文件锁：`/tmp/loginshield-run/lock`，优先 `flock -n 9`（BusyBox flock），
+- 文件锁：`/var/run/loginshield/lock`，优先 `flock -n 9`（BusyBox flock），
   没有 flock 时退回 `mkdir lock.d` 自旋 10 秒。
 - 以下入口先拿锁：失败处理、手动封禁/解封、清空、到期解封、`start_nat` 补规则、
   停止时撤链。
@@ -188,7 +188,7 @@ INPUT (第 1 条)
 
 ## 8. pidfile 与多实例
 
-- daemon 写 `/tmp/loginshield-run/daemon.pid`。
+- daemon 写 `/var/run/loginshield/daemon.pid`。
 - `ls_daemon_alive` 校验 pid 存活 + `/proc/pid/cmdline` 包含 `loginshield-daemon`。
 - 清理时**只有 pidfile 内容等于自己 pid 才删除**，防止旧实例退出时抹掉新实例的 pidfile。
 - `start_service` / `stop_service` 额外用 `ps | grep loginshield-daemon` 兜底清理残留
@@ -233,7 +233,7 @@ INPUT (第 1 条)
    - 开启 / 停止 / 重启 / perp 自动拉起（kill -9）
    - 真实 `/tmp/syslog.log` + `logger` 注入失败 → iptables 规则
    - 防火墙 `iptables -F` → 30 秒内自愈
-   - 删除 `/tmp/loginshield-run` 模拟重启 → 从持久化表恢复
+   - 删除 `/var/run/loginshield` 模拟重启 → 从持久化表恢复
    - 卸载 → 文件 / dbus / 链 / perp / 进程全部清理
 
 ## 12. 维护提示

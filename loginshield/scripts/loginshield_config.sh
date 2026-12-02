@@ -23,6 +23,7 @@ if [ ! -f "$CORE" ]; then
 	exit 1
 fi
 . "$CORE"
+umask 077
 
 PERP_HOME=${PERP_HOME:-/koolshare/perp}
 PERP_DIR=${PERP_DIR:-${PERP_HOME}/${LS_MODULE}}
@@ -55,19 +56,7 @@ ui_end() {
 # 服务状态
 #-------------------------------------------------------------------------------
 ls_daemon_alive() {
-	local pid cmd
-	pid=$(cat "$LS_PID" 2>/dev/null)
-	[ -n "$pid" ] || return 1
-	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-	kill -0 "$pid" 2>/dev/null || return 1
-	if [ -r "/proc/${pid}/cmdline" ]; then
-		cmd=$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null)
-		case "$cmd" in
-			*loginshield-daemon*) return 0 ;;
-		esac
-		return 1
-	fi
-	return 0
+	ls_is_daemon_pid "$(cat "$LS_PID" 2>/dev/null)"
 }
 
 ls_daemon_pid() {
@@ -88,8 +77,9 @@ make_perp() {
 	#!/bin/sh
 	. /koolshare/scripts/base.sh
 	if [ "$1" = "start" ]; then
-		mkdir -p /tmp/loginshield-run 2>/dev/null
-		exec >>/tmp/loginshield-run/daemon.out 2>&1
+		umask 077
+		mkdir -p /var/run/loginshield || exit 1
+		exec >>/var/run/loginshield/daemon.out 2>&1
 		exec /bin/sh /koolshare/scripts/loginshield-daemon.sh run
 	fi
 	exit 0
@@ -111,20 +101,6 @@ perp_cmd() {
 
 # 结束所有残留 daemon（含 reaper）。perp 停止后偶发旧实例还没退干净，
 # 用 cmdline 匹配兜底，避免新旧实例抢同一个 pidfile / 重复封禁。
-ls_kill_stale() {
-	local p i
-	for i in 1 2; do
-		ps 2>/dev/null | grep "[l]oginshield-daemon" | awk '{print $1}' |
-		while read -r p; do
-			case "$p" in ''|*[!0-9]*) continue ;; esac
-			[ "$i" = 1 ] && kill "$p" 2>/dev/null
-			[ "$i" = 2 ] && kill -9 "$p" 2>/dev/null
-		done
-		sleep 1
-	done
-	return 0
-}
-
 perp_status_text() {
 	local out
 	if [ -x /koolshare/bin/perpls ]; then
@@ -171,7 +147,7 @@ start_service() {
 		sleep 1
 		i=$((i + 1))
 	done
-	ls_kill_stale
+	ls_stop_daemons
 	rm -rf "$PERP_DIR" 2>/dev/null
 	make_perp
 	if [ -x "$PERPCTL" ]; then
@@ -215,11 +191,11 @@ stop_service() {
 	done
 	if ls_daemon_alive; then
 		pid=$(ls_daemon_pid)
-		[ -n "$pid" ] && kill "$pid" 2>/dev/null
+		ls_is_daemon_pid "$pid" && kill "$pid" 2>/dev/null
 		sleep 1
-		ls_daemon_alive && kill -9 "$pid" 2>/dev/null
+		ls_is_daemon_pid "$pid" && kill -9 "$pid" 2>/dev/null
 	fi
-	ls_kill_stale
+	ls_stop_daemons
 	rm -rf "$PERP_DIR" 2>/dev/null
 
 	# 防火墙规则必须干净地撤掉，否则关掉插件后仍会拦人
@@ -311,7 +287,6 @@ set_int() {
 	key=$1
 	val=$(ls_clamp_int "$2" "$3" "$4" "$5")
 	dbus set "loginshield_${key}=${val}" 2>/dev/null
-	eval "loginshield_${key}=\${val}"
 	echo "$val"
 }
 
@@ -321,7 +296,6 @@ set_bool() {
 	key=$1
 	if ls_is_on "$2"; then val=1; else val=0; fi
 	dbus set "loginshield_${key}=${val}" 2>/dev/null
-	eval "loginshield_${key}=\${val}"
 	echo "$val"
 }
 
@@ -588,7 +562,7 @@ web_main() {
 	id=$1
 	cmd=$2
 	arg=$3
-	eval "$(dbus export loginshield_ 2>/dev/null)"
+	ls_read_settings
 
 	case "$cmd" in
 		status)
@@ -769,7 +743,7 @@ cli_main() {
 	local cmd arg rc norm ip
 	cmd=$1
 	arg=$2
-	eval "$(dbus export loginshield_ 2>/dev/null)"
+	ls_read_settings
 	ls_load_config
 	ls_build_whitelist
 
@@ -844,6 +818,7 @@ cli_main() {
 #-------------------------------------------------------------------------------
 # 入口：纯数字第一参数 = 软件中心 httpdb 请求，否则按命令行处理
 #-------------------------------------------------------------------------------
+ls_private_dirs || { echo "LoginShield 状态目录不可用" >&2; exit 1; }
 case "$1" in
 	'')
 		cli_main
