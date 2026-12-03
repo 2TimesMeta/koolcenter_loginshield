@@ -6,7 +6,7 @@
 
 - 适用平台：koolshare 官改 Asuswrt（hnd / mtk / qca / ipq32 / ipq64），已在 **GT-AC5300 + 386_51529_koolcenter** 真机验证
 - 模块名：`loginshield`
-- 版本：`0.0.1`
+- 版本：`0.0.2`
 
 ![icon](loginshield/res/icon-loginshield.png)
 
@@ -118,10 +118,10 @@ sh /tmp/loginshield/install.sh
 | --- | --- |
 | `/koolshare/configs/loginshield/bans.db` | 持久化封禁表（重启恢复） |
 | `/koolshare/configs/loginshield/history.db` | 每个 IP 历史封禁次数（累进封禁） |
-| `/tmp/loginshield-run/bans.db` | 当前封禁表（运行态权威数据） |
-| `/tmp/loginshield-run/fail.db` | 滑动窗口失败计数 |
-| `/tmp/loginshield-run/events.log` | 最近封禁 / 解封事件 |
-| `/tmp/loginshield-run/loginshield.log` | 运行日志（>256KB 轮转） |
+| `/var/run/loginshield/bans.db` | 当前封禁表（运行态权威数据） |
+| `/var/run/loginshield/fail.db` | 滑动窗口失败计数 |
+| `/var/run/loginshield/events.log` | 最近封禁 / 解封事件 |
+| `/var/run/loginshield/loginshield.log` | 运行日志（>256KB 轮转） |
 | `/tmp/upload/loginshield_log.txt` | 网页弹窗日志 / 诊断报告 |
 
 ## 命令行（应急 / 排障）

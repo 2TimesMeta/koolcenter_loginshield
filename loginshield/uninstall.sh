@@ -3,7 +3,7 @@
 # LoginShield —— 卸载脚本
 #===============================================================================
 
-source /koolshare/scripts/base.sh
+. /koolshare/scripts/base.sh
 
 MODULE=loginshield
 PLUVER=$(dbus get softcenter_module_${MODULE}_version)
@@ -18,15 +18,11 @@ if [ -f /koolshare/scripts/${MODULE}_config.sh ]; then
 	/koolshare/scripts/${MODULE}_config.sh stop >/dev/null 2>&1
 fi
 
-_PID=$(cat /tmp/${MODULE}-run/daemon.pid 2>/dev/null)
-[ -n "${_PID}" ] && kill "${_PID}" >/dev/null 2>&1
-sleep 1
-[ -n "${_PID}" ] && kill -9 "${_PID}" >/dev/null 2>&1
-for _p in $(ps 2>/dev/null | grep "[l]oginshield-daemon" | awk '{print $1}'); do
-	kill -9 "${_p}" >/dev/null 2>&1
-done
-
 [ -x /koolshare/bin/perpctl ] && perpctl -b /koolshare/perp d ${MODULE} >/dev/null 2>&1
+if [ -r /koolshare/scripts/loginshield-core.sh ]; then
+	. /koolshare/scripts/loginshield-core.sh
+	ls_stop_daemons
+fi
 rm -rf /koolshare/perp/${MODULE}
 
 # 双保险：无论 config 是否还在，都清掉链
@@ -53,7 +49,7 @@ rm -f /koolshare/scripts/uninstall_${MODULE}.sh
 rm -f /koolshare/webs/Module_${MODULE}.asp
 rm -f /koolshare/res/icon-${MODULE}.png
 rm -rf /koolshare/configs/${MODULE}
-rm -rf /tmp/${MODULE} /tmp/${MODULE}.tar.gz /tmp/${MODULE}-run
+rm -rf /var/run/${MODULE}
 rm -f /tmp/upload/${MODULE}_log.txt
 rm -f /var/lock/${MODULE}.lock
 

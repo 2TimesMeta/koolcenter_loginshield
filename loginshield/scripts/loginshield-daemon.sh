@@ -23,6 +23,7 @@ if [ ! -f "$CORE" ]; then
 	exit 1
 fi
 . "$CORE"
+umask 077
 
 #-------------------------------------------------------------------------------
 # 日志行解析
@@ -137,8 +138,9 @@ ls_daemon_term() {
 
 ls_daemon_run() {
 	local _syslogd _has_o
+	ls_private_dirs || exit 1
 	ls_state_init
-	eval "$(dbus export loginshield_ 2>/dev/null)"
+	ls_read_settings
 	ls_load_config
 	if [ "$LS_ENABLE" != 1 ]; then
 		ls_log "插件未启用，daemon 不启动"
@@ -196,21 +198,22 @@ ls_daemon_run() {
 # 从上次偏移继续读 syslog；处理轮转（inode 变化）与截断（size 变小）。
 # 每秒最多 3 次 fork（ls -i / wc -c / sleep 内建），空闲开销可忽略。
 ls_follow_syslog() {
-	local file off ino cur_ino cur_size chunk line
+	local file off ino cur_ino cur_size chunk line read_len
+	local LC_ALL=C
 	file=$1
 	chunk="${LS_RUNDIR}/syslog.chunk"
 	off=0
 	ino=""
 	if [ -f "$file" ]; then
 		off=$(ls_uint "$(wc -c < "$file" 2>/dev/null)")
-		ino=$(ls -i "$file" 2>/dev/null | awk '{print $1}')
+		ino=$(ls -iL "$file" 2>/dev/null | awk '{print $1}')
 	fi
 	while kill -0 "$LS_MAIN_PID" 2>/dev/null; do
 		if [ ! -f "$file" ]; then
 			sleep 1
 			continue
 		fi
-		cur_ino=$(ls -i "$file" 2>/dev/null | awk '{print $1}')
+		cur_ino=$(ls -iL "$file" 2>/dev/null | awk '{print $1}')
 		cur_size=$(ls_uint "$(wc -c < "$file" 2>/dev/null)")
 		if [ "$cur_ino" != "$ino" ] || [ "$cur_size" -lt "$off" ]; then
 			off=0
@@ -219,10 +222,15 @@ ls_follow_syslog() {
 		if [ "$cur_size" -gt "$off" ]; then
 			tail -c +$((off + 1)) "$file" 2>/dev/null |
 				head -c $((cur_size - off)) > "$chunk"
+			# 轮转或截断可能发生在读取期间，下一轮从新文件头开始。
+			[ "$(ls -iL "$file" 2>/dev/null | awk '{print $1}')" = "$cur_ino" ] || { ino=""; continue; }
+			read_len=0
 			while IFS= read -r line; do
 				ls_process_line "$line"
+				read_len=$((read_len + ${#line} + 1))
 			done < "$chunk"
-			off=$cur_size
+			# 最后一行尚未写完时保留其起点，等到换行后再计数。
+			off=$((off + read_len))
 		fi
 		sleep 1
 	done

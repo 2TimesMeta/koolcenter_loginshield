@@ -2,14 +2,14 @@
 #===============================================================================
 # LoginShield —— koolshare 软件中心安装脚本
 #
-# 目标环境：koolshare 官改 Asuswrt（hnd / mtk / qca），BusyBox ash。
+# 目标环境：koolshare 官改 Asuswrt（hnd / mtk / qca / ipq32 / ipq64），BusyBox ash。
 # 依赖：iptables（必需）、ip6tables（可选）、flock（可选）、perp（可选）、
 #       dropbear 与 /tmp/syslog.log（SSH 防护需要）。
 #
 # 本脚本只做文件落位、初始化设置和启停钩子；封禁逻辑在 scripts/ 下。
 #===============================================================================
 
-source /koolshare/scripts/base.sh
+. /koolshare/scripts/base.sh
 
 MODULE=loginshield
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -72,15 +72,13 @@ fi
 #-------------------------- 2. 停止旧版本 -------------------------------------
 if [ -f /koolshare/scripts/${MODULE}_config.sh ]; then
 	echo_date "🔄 检测到已安装版本，先停止旧服务（保留设置与封禁表）..."
-	_OLD_PID=$(cat /tmp/${MODULE}-run/daemon.pid 2>/dev/null)
+	. "${DIR}/scripts/loginshield-core.sh" || exit 1
 	[ -x /koolshare/bin/perpctl ] && perpctl -b /koolshare/perp d ${MODULE} >/dev/null 2>&1
-	[ -n "${_OLD_PID}" ] && kill "${_OLD_PID}" >/dev/null 2>&1
-	sleep 1
-	[ -n "${_OLD_PID}" ] && kill -9 "${_OLD_PID}" >/dev/null 2>&1
-	# 旧实例的 reaper 可能还在，按 cmdline 兜底清理
-	for _p in $(ps 2>/dev/null | grep "[l]oginshield-daemon" | awk '{print $1}'); do
-		kill -9 "${_p}" >/dev/null 2>&1
-	done
+	ls_stop_daemons
+	if [ "$(dbus get loginshield_version)" = 0.0.1 ]; then
+		# 封禁的持久化副本在 configs；旧 tmpfs 副本和 PID 已失效。
+		rm -rf /tmp/loginshield-run
+	fi
 	rm -rf /koolshare/perp/${MODULE}
 
 	# 撤掉旧链，避免新旧规则混在一起；封禁表留在 configs 里，稍后恢复
@@ -99,8 +97,11 @@ fi
 
 #-------------------------- 3. 复制文件 ---------------------------------------
 echo_date "📦 复制插件文件到 /koolshare ..."
+set -e
 mkdir -p /koolshare/scripts /koolshare/webs /koolshare/res /koolshare/init.d
-mkdir -p /koolshare/configs/${MODULE} /tmp/${MODULE}-run /tmp/upload
+mkdir -p /tmp/upload
+. "${DIR}/scripts/loginshield-core.sh"
+ls_private_dirs || { echo_date "LoginShield 状态目录权限异常，安装终止"; exit 1; }
 
 for _f in loginshield-core.sh loginshield-daemon.sh loginshield_config.sh; do
 	if [ ! -f "${DIR}/scripts/${_f}" ]; then
@@ -161,13 +162,13 @@ dbus set ${MODULE}_version="${PLUVER}"
 # perp 目录由 config 脚本按需重建；这里只清理可能残留的旧目录
 rm -rf /koolshare/perp/${MODULE}
 : > /tmp/upload/${MODULE}_log.txt
+chmod 644 /tmp/upload/${MODULE}_log.txt
 
 #-------------------------- 6. 升级后恢复运行 ---------------------------------
 _ENABLE_NOW=$(dbus get ${MODULE}_enable 2>/dev/null)
 if [ "${_ENABLE_NOW}" = "1" ]; then
 	echo_date "🔄 插件原本处于开启状态，启动服务 ..."
-	/koolshare/scripts/${MODULE}_config.sh start >/dev/null 2>&1
-	if [ "$?" = "0" ]; then
+	if /koolshare/scripts/${MODULE}_config.sh start >/dev/null 2>&1; then
 		echo_date "✅ 服务已启动"
 	else
 		echo_date "⚠️ 服务启动失败，请到插件页面点「诊断日志」查看原因"
