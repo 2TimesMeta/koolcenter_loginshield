@@ -8,5 +8,5 @@
     "module": "loginshield",
     "tags": "安全 SSH 防火墙",
     "title": "LoginShield",
-    "version": "0.0.2"
+    "version": "0.1.0"
 }

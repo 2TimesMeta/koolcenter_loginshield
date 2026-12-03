@@ -6,7 +6,7 @@
 
 - 适用平台：koolshare 官改 Asuswrt（hnd / mtk / qca / ipq32 / ipq64），已在 **GT-AC5300 + 386_51529_koolcenter** 真机验证
 - 模块名：`loginshield`
-- 版本：`0.0.2`
+- 版本：`0.1.0`
 
 ![icon](loginshield/res/icon-loginshield.png)
 
