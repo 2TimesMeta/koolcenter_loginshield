@@ -1,5 +1,15 @@
 KoolCenter LoginShield Changelog
 ===========================================
+0.2.0
+    - feat 登录记录：记录 SSH（dropbear）/ Web（httpd）认证的成功与失败，
+           包含时间、来源、结果、IP、用户名与失败原因；网页新增「登录记录」列表，
+           可按来源 / 结果 / 关键字筛选，可一键清空
+    - feat 命令行新增 loginlog [ssh|web] [ok|fail] [关键字] [条数]
+    - feat 诊断报告增加「登录记录」小节（条数、成功 / 失败统计与最近记录）
+    - feat 新增设置项「记录登录历史」（默认开启），与 SSH / Web 防护开关相互独立
+    - 说明：Web 登录记录依赖固件把 HTTPD: [LOGIN]... 写进 syslog；
+           只打印登录锁定的固件上，Web 侧主要记录到「登录锁定」事件
+
 0.1.0
     - feat 合并 sadog 的加固改动：运行态目录从 /tmp 迁到 /var/run/loginshield；
            运行目录与封禁表强制 0700/0600 并拒绝符号链接；按 /proc/<pid>/cmdline

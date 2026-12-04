@@ -77,18 +77,18 @@ i {
 	color: #FF6B6B;
 	font-weight: bold;
 }
-.ls_ban_table td, .ls_ban_table th {
+.ls_list_table td, .ls_list_table th {
 	padding: 4px 6px;
 }
-.ls_ban_table th {
+.ls_list_table th {
 	font-weight: normal;
 	color: #C8D6DA;
 }
-.ls_ban_table a {
+.ls_list_table a {
 	color: #6BD5FF;
 	text-decoration: none;
 }
-.ls_ban_table a:hover {
+.ls_list_table a:hover {
 	text-decoration: underline;
 }
 .ls_note {
@@ -115,55 +115,77 @@ i {
 	color: #B8C4C8;
 	white-space: nowrap;
 }
-/* 封禁列表操作栏：输入框 + 三个按钮一行排开，超出时换行而不是挤压 */
-.ls_ban_bar {
+/* 列表操作栏（封禁 / 登录记录共用）：输入框 + 按钮一行排开，超出时换行 */
+.ls_list_bar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
 	margin-top: 8px;
 }
-.ls_ban_bar .ls_ban_ip {
+.ls_list_bar .ls_list_input {
 	flex: 0 1 190px;
 	width: 190px;
 	margin-left: 0;
 }
-.ls_ban_bar .ls_ban_btn {
+.ls_list_bar .ls_list_btn {
 	flex: 0 0 auto;
 	width: auto;
 	min-width: 76px;
 	padding: 0 14px;
 	white-space: nowrap;
 }
-/* 封禁列表：高度由内容行数决定，不设固定高度、不加边框。
+/* 封禁列表 / 登录记录：共用同一套列表样式（边框、行高、省略号、列宽规则），
+   内容字号比页面正文（14px）小 1px，与主字体区分开。
    固件 form_style.css 给 .FormTable thead th / td 写了 border: 1px solid #222，
    只把 table 的 border 属性改成 0 还不够，必须把这些单元格边框一并压掉。 */
-.ls_ban_table {
+.ls_list_table {
 	table-layout: fixed;
 	border: 0 none;
 	border-collapse: collapse;
 }
-.ls_ban_table th,
-.ls_ban_table td,
-.ls_ban_table thead th,
-.ls_ban_table thead td,
-.ls_ban_table tbody td {
+.ls_list_table th,
+.ls_list_table td,
+.ls_list_table thead th,
+.ls_list_table thead td,
+.ls_list_table tbody td {
 	border: 0 none !important;
 }
-.ls_ban_table col.c_ip { width: 30%; }
-.ls_ban_table col.c_jail { width: 12%; }
-.ls_ban_table col.c_fails { width: 12%; }
-.ls_ban_table col.c_left { width: 18%; }
-.ls_ban_table col.c_since { width: 16%; }
-.ls_ban_table col.c_op { width: 12%; }
-.ls_ban_table tbody td {
+.ls_list_table tbody td {
+	font-size: 13px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.ls_ban_table tbody td.c_ip {
+.ls_list_table tr.ls_list_cols th {
+	font-size: 13px;
+}
+.ls_list_table tbody td.ls_ip {
 	word-break: break-all;
 	white-space: normal;
+}
+.ls_list_empty {
+	color: #B8C4C8;
+}
+/* 封禁表列宽 */
+.ls_list_table col.c_ip { width: 30%; }
+.ls_list_table col.c_jail { width: 12%; }
+.ls_list_table col.c_fails { width: 12%; }
+.ls_list_table col.c_left { width: 18%; }
+.ls_list_table col.c_since { width: 16%; }
+.ls_list_table col.c_op { width: 12%; }
+/* 登录记录列宽 */
+.ls_list_table col.l_time { width: 16%; }
+.ls_list_table col.l_jail { width: 9%; }
+.ls_list_table col.l_result { width: 9%; }
+.ls_list_table col.l_ip { width: 26%; }
+.ls_list_table col.l_user { width: 15%; }
+.ls_list_table col.l_reason { width: 25%; }
+.ls_login_ok {
+	color: #5ED15E;
+}
+.ls_login_fail {
+	color: #FF6B6B;
 }
 </style>
 <script type="text/javascript">
@@ -172,14 +194,16 @@ var count_down;
 var refresh_flag = 0;
 var log_timer = null;
 var ban_timer = null;
+var login_timer = null;
 var status_timer = null;
 var TERM_STR = "LOGINSHIELD_LOG_END_9F3C";
 
-var params_check = ['loginshield_ssh', 'loginshield_web', 'loginshield_ignore_lan', 'loginshield_increment', 'loginshield_persist'];
+var params_check = ['loginshield_ssh', 'loginshield_web', 'loginshield_loginlog', 'loginshield_ignore_lan', 'loginshield_increment', 'loginshield_persist'];
 var params_input = ['loginshield_maxretry', 'loginshield_findtime', 'loginshield_bantime', 'loginshield_maxbantime', 'loginshield_maxbans'];
 var params_default = {
 	'loginshield_ssh': '1',
 	'loginshield_web': '1',
+	'loginshield_loginlog': '1',
 	'loginshield_ignore_lan': '1',
 	'loginshield_increment': '1',
 	'loginshield_persist': '1'
@@ -208,7 +232,9 @@ helpcontent[99] = new Array("",
 	"手动封禁为永久封禁，直到在页面上解封或清空；请谨慎操作。",
 	"「本次运行丢弃包数」来自 iptables 规则计数器，规则重建后会从 0 重新计数。",
 	"「运行中」表示守护进程和防火墙链都正常；「异常」表示进程没有起来，请点「诊断日志」。",
-	"封禁列表最多保留「封禁上限」条，按封禁时间倒序显示；永久封禁不会自动过期。"
+	"封禁列表最多保留「封禁上限」条，按封禁时间倒序显示；永久封禁不会自动过期。",
+	"记录 SSH / Web 登录的成功与失败（用户名、来源 IP、结果、时间）。只记录插件运行期间、且能从系统日志解析到的认证事件；部分固件的 Web 登录不写系统日志，只会在触发登录锁定时留下记录。",
+	"登录记录来自系统日志：SSH 来自 dropbear，Web 来自 httpd。记录只保存在内存（/var/run），重启路由器后清空；最多保留最近 2000 条，可按来源、结果与关键字筛选。"
 );
 
 String.prototype.myReplace = function(f, e) {
@@ -223,6 +249,7 @@ function init() {
 	get_dbus_data();
 	check_status();
 	refresh_bans();
+	refresh_logins();
 }
 
 function menu_hook(title, tab) {
@@ -247,7 +274,9 @@ function build_hint_links() {
 		["loginshield_persist", 11],
 		["ls_ban_ip", 12],
 		["th_drops", 13],
-		["th_state", 14]
+		["th_state", 14],
+		["loginshield_loginlog", 16],
+		["th_login_time", 17]
 	];
 	for (var i = 0; i < hint_map.length; i++) {
 		var el = E(hint_map[i][0]);
@@ -449,7 +478,7 @@ function render_bans(text) {
 		var manual = p[4] == "1";
 		var since = esc(p[5] || "-");
 		html += "<tr>";
-		html += "<td class='c_ip'>" + esc(ip) + (manual ? " <span class='ls_hint'>永久</span>" : "") + "</td>";
+		html += "<td class='ls_ip'>" + esc(ip) + (manual ? " <span class='ls_hint'>永久</span>" : "") + "</td>";
 		html += "<td title='" + jail + "'>" + jail + "</td>";
 		html += "<td>" + fails + "</td>";
 		html += "<td>" + left + "</td>";
@@ -459,9 +488,101 @@ function render_bans(text) {
 		n++;
 	}
 	if (n == 0) {
-		html = "<tr><td colspan='6' style='color:#B8C4C8'>当前没有封禁记录</td></tr>";
+		html = "<tr><td colspan='6' class='ls_list_empty'>当前没有封禁记录</td></tr>";
 	}
 	body.innerHTML = html;
+}
+
+//----------------------------------------------------------------- 登录记录
+var LS_JAIL_LABEL = {'ssh': 'SSH', 'web': 'Web'};
+var LS_REASON_LABEL = {
+	'password': '密码认证',
+	'pubkey': '公钥认证',
+	'maxauth': '认证超限',
+	'captcha': '验证码错误',
+	'lock': '登录锁定',
+	'web': 'Web 登录',
+	'app': 'App 登录'
+};
+
+// 每 10 秒自动刷新；筛选条件变化时立即重新拉取并重置计时器。
+function refresh_logins() {
+	if (login_timer) { clearTimeout(login_timer); login_timer = null; }
+	var jail = E("ls_login_jail") ? E("ls_login_jail").value : "all";
+	var result = E("ls_login_result") ? E("ls_login_result").value : "all";
+	var kw = E("ls_login_kw") ? String(E("ls_login_kw").value).replace(/[^0-9A-Za-z.:_@-]/g, "").substring(0, 40) : "";
+	var limit = E("ls_login_limit") ? E("ls_login_limit").value : "50";
+	var id = parseInt(Math.random() * 100000000);
+	// 用一个逗号分隔串传参：httpdb 把 params 拼进 shell 命令行，空参数会被吞掉。
+	var spec = jail + "," + result + "," + kw + "," + limit;
+	var postData = {"id": id, "method": "loginshield_config.sh", "params": ["loginlog", spec], "fields": ""};
+	$.ajax({
+		type: "POST",
+		url: "/_api/",
+		data: JSON.stringify(postData),
+		dataType: "json",
+		success: function(response) {
+			render_logins(String(response.result == null ? "" : response.result), jail, result, kw);
+		},
+		error: function() {
+			render_logins("", jail, result, kw);
+		}
+	});
+	login_timer = setTimeout(function() { refresh_logins(); }, 10000);
+}
+
+function render_logins(text, jailFilter, resultFilter, kw) {
+	var body = E("ls_login_body");
+	if (!body) { return; }
+	var raw = String(text);
+	if (raw == "-403") {
+		body.innerHTML = "<tr><td colspan='6' class='ls_login_fail'>登录状态已失效，请重新登录</td></tr>";
+		return;
+	}
+	if (/^-\d+$/.test(raw)) {
+		body.innerHTML = "<tr><td colspan='6' class='ls_login_fail'>查询失败（返回码 " + esc(raw) + "），请稍后重试</td></tr>";
+		return;
+	}
+	var lines = String(text).split(";");
+	var html = "";
+	var n = 0;
+	for (var i = 0; i < lines.length; i++) {
+		var line = lines[i].replace(/^\s+|\s+$/g, "");
+		if (line == "") { continue; }
+		var p = line.split("|");
+		if (p.length < 6) { continue; }
+		var time = esc(p[0]);
+		var jail = LS_JAIL_LABEL[p[1]] || esc(p[1]);
+		var ok = (p[2] == "ok");
+		var ip = safe_ip(p[3]);
+		var user = esc(p[4]);
+		var reason = LS_REASON_LABEL[p[5]] || esc(p[5]);
+		html += "<tr>";
+		html += "<td>" + time + "</td>";
+		html += "<td>" + jail + "</td>";
+		html += "<td><span class='" + (ok ? "ls_login_ok" : "ls_login_fail") + "'>" + (ok ? "成功" : "失败") + "</span></td>";
+		html += "<td class='ls_ip'>" + esc(ip) + "</td>";
+		html += "<td title='" + user + "'>" + (user == "" ? "-" : user) + "</td>";
+		html += "<td>" + reason + "</td>";
+		html += "</tr>";
+		n++;
+	}
+	if (n == 0) {
+		var msg = "暂无登录记录（需在插件运行期间产生认证事件）";
+		if ((jailFilter && jailFilter != "all") || (resultFilter && resultFilter != "all") || (kw && kw != "")) {
+			msg = "没有符合筛选条件的登录记录";
+		}
+		html = "<tr><td colspan='6' class='ls_list_empty'>" + msg + "</td></tr>";
+	}
+	body.innerHTML = html;
+	if (E("ls_login_head")) {
+		E("ls_login_head").innerHTML = "登录记录（显示 " + n + " 条）";
+	}
+}
+
+function clear_logins() {
+	if (!confirm("确定要清空全部登录记录吗？")) { return; }
+	do_cmd("clear_logins");
 }
 
 //----------------------------------------------------------------- 动作
@@ -634,6 +755,7 @@ function hideALLoadingBar() {
 	if (refresh_flag == "1") {
 		check_status();
 		refresh_bans();
+		refresh_logins();
 	}
 }
 
@@ -737,7 +859,7 @@ function count_down_close() {
 
 										<!-- 封禁列表 -->
 										<div style="margin-top:10px">
-											<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable ls_ban_table">
+											<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable ls_list_table">
 											<colgroup>
 												<col class="c_ip" />
 												<col class="c_jail" />
@@ -750,7 +872,7 @@ function count_down_close() {
 													<tr>
 														<td colspan="6" id="ls_ban_head">当前封禁列表</td>
 													</tr>
-													<tr>
+													<tr class="ls_list_cols">
 														<th>IP 地址</th>
 														<th>来源</th>
 														<th>失败次数</th>
@@ -760,13 +882,63 @@ function count_down_close() {
 													</tr>
 												</thead>
 												<tbody id="ls_ban_body">
-													<tr><td colspan="6" style="color:#B8C4C8">加载中...</td></tr>
+													<tr><td colspan="6" class="ls_list_empty">加载中...</td></tr>
 												</tbody>
 											</table>
-											<div class="ls_ban_bar">
-												<input type="text" id="ls_ban_ip" class="input_15_table ls_ban_ip" placeholder="手动封禁 IP（永久）" />
-												<input type="button" class="button_gen ls_ban_btn" value="封禁" onclick="manual_ban()" />
-												<input type="button" class="button_gen ls_ban_btn" value="解除全部" onclick="flush_bans()" />
+											<div class="ls_list_bar">
+												<input type="text" id="ls_ban_ip" class="input_15_table ls_list_input" placeholder="手动封禁 IP（永久）" />
+												<input type="button" class="button_gen ls_list_btn" value="封禁" onclick="manual_ban()" />
+												<input type="button" class="button_gen ls_list_btn" value="解除全部" onclick="flush_bans()" />
+											</div>
+										</div>
+
+										<!-- 登录记录 -->
+										<div style="margin-top:10px">
+											<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable ls_list_table">
+											<colgroup>
+												<col class="l_time" />
+												<col class="l_jail" />
+												<col class="l_result" />
+												<col class="l_ip" />
+												<col class="l_user" />
+												<col class="l_reason" />
+											</colgroup>
+												<thead>
+													<tr>
+														<td colspan="6" id="ls_login_head">登录记录</td>
+													</tr>
+													<tr class="ls_list_cols">
+														<th id="th_login_time">时间</th>
+														<th>来源</th>
+														<th>结果</th>
+														<th>IP 地址</th>
+														<th>用户名</th>
+														<th>详情</th>
+													</tr>
+												</thead>
+												<tbody id="ls_login_body">
+													<tr><td colspan="6" class="ls_list_empty">加载中...</td></tr>
+												</tbody>
+											</table>
+											<div class="ls_list_bar">
+												<select id="ls_login_jail" class="input_option" onchange="refresh_logins()">
+													<option value="all">全部来源</option>
+													<option value="ssh">SSH</option>
+													<option value="web">Web</option>
+												</select>
+												<select id="ls_login_result" class="input_option" onchange="refresh_logins()">
+													<option value="all">全部结果</option>
+													<option value="ok">仅成功</option>
+													<option value="fail">仅失败</option>
+												</select>
+												<input type="text" id="ls_login_kw" class="input_15_table ls_list_input" placeholder="IP / 用户名关键字" onkeydown="if(event.keyCode==13){refresh_logins();}" />
+												<select id="ls_login_limit" class="input_option" onchange="refresh_logins()">
+													<option value="50">50 条</option>
+													<option value="100">100 条</option>
+													<option value="200">200 条</option>
+												</select>
+												<input type="button" class="button_gen ls_list_btn" value="筛选" onclick="refresh_logins()" />
+												<input type="button" class="button_gen ls_list_btn" value="清空记录" onclick="clear_logins()" />
 											</div>
 										</div>
 
@@ -785,6 +957,10 @@ function count_down_close() {
 												<tr>
 													<th>Web 防护</th>
 													<td><input type="checkbox" id="loginshield_web" style="vertical-align:middle;"></td>
+												</tr>
+												<tr>
+													<th>记录登录历史</th>
+													<td><input type="checkbox" id="loginshield_loginlog" style="vertical-align:middle;"></td>
 												</tr>
 												<tr>
 													<th>失败阈值</th>

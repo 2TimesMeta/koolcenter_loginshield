@@ -30,6 +30,7 @@ loginshield-daemon.sh ── 解析 ──► ls_handle_failure(ip, jail)
         │                              ├─ 白名单？放过
         │                              ├─ 已封禁？只计统计
         │                              └─ fail.db 计数 → 达阈值 → 封禁
+        ├─ 每个认证事件 ──► ls_handle_auth() → logins.db（成功 / 失败都记）
         │
         └─ reaper（后台子进程）每 5s：到期解封；每 30s：核对防火墙规则
 
@@ -142,6 +143,23 @@ fails|bans
 本次运行（/tmp 生命周期）累计失败次数与封禁次数；网页「累计失败 / 累计封禁」显示的是
 这两个值，重启路由器后清零。
 
+### 4.5 登录记录 `logins.db`（tmpfs）
+
+```text
+ts|jail|result|ip|user|reason
+1796387360|ssh|ok|100.110.167.71|jiajia|pubkey
+1796387361|web|fail|198.51.100.9||captcha
+```
+
+- `jail` 为 `ssh` / `web`；`result` 为 `ok` / `fail`；`reason` 为
+  `password` / `pubkey` / `maxauth` / `captcha` / `lock` / `web` / `app`。
+- 只有 daemon 写这个文件，不做锁：忙路径只追加一行，不重新读写整表。
+- 条目上限 2000，超出后保留最近 1000 条（`tail` 重写 + 原子 `mv`），防止暴力破解
+  刷日志占满 tmpfs。
+- 用户名与原因在写入前经 `ls_token_safe` 限字符集（`A-Za-z0-9._@:-`）与长度，
+  即使日志里的用户名被攻击者控制，也不会破坏 `|` / `;` 行格式或注入网页。
+- 记录只在插件运行期间产生；重启路由器（tmpfs 清空）后归零。
+
 ## 5. 封禁生命周期
 
 ```text
@@ -215,13 +233,16 @@ INPUT (第 1 条)
 | dropbear 不存在的用户 | 该会话退出时 +1（日志没有逐次 IP） |
 | dropbear 已存在用户的 Max auth 退出行 | 跳过（逐次 `Bad password` 已计数，避免一次算 4 次） |
 | dropbear 成功登录 / `Early exit` | 忽略 |
+| dropbear 密码 / 公钥成功 | 写入登录记录（`ok`），不计数、不封禁 |
 | HTTPD fail / captcha error | 每次 +1 |
-| HTTPD success | 忽略 |
+| HTTPD success | 写入登录记录（`ok`），不计数、不封禁；无该日志的固件上无记录 |
 | `httpd login lock` | +1（通常已封禁，仅补统计） |
 | 其他 dnsmasq / kernel 日志 | 不匹配，零开销 |
 
 - 地址解析支持 `1.2.3.4:port`、`<1.2.3.4:port>`、`[::1]:port`、`2001:db8::1:port`。
 - 提取出的地址还会再次经过 `ls_ip_norm` 校验，非法内容不会进入状态或 iptables。
+- 解析层只调用 `ls_handle_auth <ip> <jail> <result> <user> <reason>`：写记录与
+  「是否进入封禁判定」都在这个入口里决定（`loginlog` 开关与 ssh/web 防护开关相互独立）。
 
 ## 11. 测试策略
 
@@ -239,7 +260,8 @@ INPUT (第 1 条)
 ## 12. 维护提示
 
 - 新增日志源：在 `loginshield-daemon.sh` 的 `ls_process_line` 里加 case，
-  只提取地址并调用 `ls_handle_failure <ip> <jail>`，不要在解析层写状态。
+  只提取地址 / 用户名 / 结果并调用
+  `ls_handle_auth <ip> <jail> <ok|fail> <user> <reason>`，不要在解析层写状态或改计数。
 - 新增设置项：`config.json` 不需要；改 `ls_load_config`、`apply_web_fields`、
   ASP 表单、`dbus` 默认值、卸载清理列表。
 - 修改防火墙动作：集中在 `ls_fw_*`，不要散落到调用方。

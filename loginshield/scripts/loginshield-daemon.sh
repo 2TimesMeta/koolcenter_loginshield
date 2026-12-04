@@ -5,6 +5,7 @@
 # 由 perp 的 rc.main 以 `loginshield-daemon.sh run` 拉起：
 #   * 用 tail -F 持续读取 /tmp/syslog.log（BusyBox tail 支持日志轮转重开）
 #   * 解析 dropbear 与 httpd 的认证失败行，按来源 IP 累计失败次数
+#   * 记录 SSH / Web 认证的成功与失败，供网页「登录记录」筛选查看
 #   * 达到阈值后写入封禁表并下发 iptables/ip6tables 规则
 #   * 后台 reaper 每 5 秒处理到期解封，每 30 秒校准一次防火墙链
 #
@@ -29,18 +30,47 @@ umask 077
 # 日志行解析
 #-------------------------------------------------------------------------------
 ls_process_line() {
-	local line addr ip rest ipn
+	local line addr ip rest meta app result reason user
 
 	line=$1
 	[ -n "$line" ] || return 0
+	# 登录记录、SSH 防护、Web 防护全关时不做任何解析
+	if [ "${LS_LOGINLOG:-1}" != 1 ] && [ "${LS_SSH:-0}" != 1 ] && [ "${LS_WEB:-0}" != 1 ]; then
+		return 0
+	fi
 
 	# ---- dropbear：密码/公钥失败 ----
 	case "$line" in
 		*"dropbear["*"Bad password attempt for "*" from "*|*"dropbear["*"Bad public key attempt for "*" from "*|*"dropbear:"*"Bad password attempt for "*" from "*|*"dropbear:"*"Bad public key attempt for "*" from "*)
-			[ "$LS_SSH" = 1 ] || return 0
 			addr=${line##* from }
 			ip=$(ls_parse_hostport "$addr") || return 0
-			ls_handle_failure "$ip" ssh
+			user=""
+			case "$line" in
+				*"attempt for '"*) user=${line#*"attempt for '"}; user=${user%%"' from "*} ;;
+			esac
+			case "$line" in
+				*"Bad public key attempt"*) reason=pubkey ;;
+				*) reason=password ;;
+			esac
+			ls_handle_auth "$ip" ssh fail "$user" "$reason"
+			return 0
+			;;
+	esac
+
+	# ---- dropbear：密码/公钥认证成功 ----
+	case "$line" in
+		*"dropbear["*"Password auth succeeded for "*" from "*|*"dropbear:"*"Password auth succeeded for "*" from "*|*"dropbear["*"Pubkey auth succeeded for "*" from "*|*"dropbear:"*"Pubkey auth succeeded for "*" from "*)
+			addr=${line##* from }
+			ip=$(ls_parse_hostport "$addr") || return 0
+			user=""
+			case "$line" in
+				*"succeeded for '"*) user=${line#*"succeeded for '"}; user=${user%%"'"*} ;;
+			esac
+			case "$line" in
+				*"Pubkey auth succeeded"*) reason=pubkey ;;
+				*) reason=password ;;
+			esac
+			ls_handle_auth "$ip" ssh ok "$user" "$reason"
 			return 0
 			;;
 	esac
@@ -50,40 +80,63 @@ ls_process_line() {
 	# 否则一次 3 次失败会被算成 4 次。
 	case "$line" in
 		*"dropbear["*"Exit before auth from <"*"Max auth tries reached"*|*"dropbear:"*"Exit before auth from <"*"Max auth tries reached"*)
-			[ "$LS_SSH" = 1 ] || return 0
 			case "$line" in
 				*"(user '"*) return 0 ;;
 			esac
 			addr=${line#*"Exit before auth from <"}
 			addr=${addr%%>*}
 			ip=$(ls_parse_hostport "$addr") || return 0
-			ls_handle_failure "$ip" ssh
+			user=""
+			case "$line" in
+				*"- user '"*) user=${line#*"- user '"}; user=${user%%"'"*} ;;
+			esac
+			ls_handle_auth "$ip" ssh fail "$user" maxauth
 			return 0
 			;;
 	esac
 
 	# ---- httpd：连续失败触发登录锁定（后续失败可能不再逐条打 fail 日志）----
+	# 两种写法都兼容：带 "httpd login lock:" 前缀，以及固件直接输出的
+	# "Detect abnormal logins ... in login"。
 	case "$line" in
-		*"httpd login lock:"*" from "*" in login"*)
-			[ "$LS_WEB" = 1 ] || return 0
+		*"httpd login lock:"*" from "*" in login"*|*"Detect abnormal logins at "*" from "*" in login"*)
 			ip=${line#*" from "}
 			ip=${ip%% in login*}
-			[ -n "$ip" ] && ls_handle_failure "$ip" web
+			[ -n "$ip" ] && ls_handle_auth "$ip" web fail "" lock
 			return 0
 			;;
 	esac
 
-	# ---- httpd：网页 / ASUS App 登录失败 ----
+	# ---- httpd：网页 / ASUS App 登录失败、验证码错误、登录成功 ----
 	case "$line" in
-		*"HTTPD:"*"[LOGIN]"*" fail ("*|*"HTTPD:"*"[LOGIN]"*" captcha error ("*)
-			[ "$LS_WEB" = 1 ] || return 0
+		*"HTTPD:"*"[LOGIN]"*" fail ("*|*"HTTPD:"*"[LOGIN]"*" captcha error ("*|*"HTTPD:"*"[LOGIN]"*" success ("*)
+			result=fail
+			reason=web
 			case "$line" in
-				*" fail ("*) rest=${line#*" fail ("} ;;
-				*) rest=${line#*" captcha error ("} ;;
+				*" success ("*) result=ok ;;
+				*" captcha error ("*) reason=captcha ;;
+			esac
+			case "$line" in
+				*" success ("*) rest=${line#*" success ("} ;;
+				*" captcha error ("*) rest=${line#*" captcha error ("} ;;
+				*) rest=${line#*" fail ("} ;;
 			esac
 			ip=${rest%%)*}
-			[ -n "$ip" ] || return 0
-			ls_handle_failure "$ip" web
+			# 从 [LOGIN][<协议>][<Web|APP>] 里取应用名，作为记录的详情
+			if [ "$reason" = web ]; then
+				meta=${line#*"[LOGIN]["}
+				case "$meta" in
+					*"]["*)
+						app=${meta#*"]["}
+						app=${app%%"]"*}
+						case "$app" in
+							[Ww][Ee][Bb]) reason=web ;;
+							[Aa][Pp][Pp]) reason=app ;;
+						esac
+						;;
+				esac
+			fi
+			[ -n "$ip" ] && ls_handle_auth "$ip" web "$result" "" "$reason"
 			return 0
 			;;
 	esac
@@ -140,6 +193,7 @@ ls_daemon_run() {
 	local _syslogd _has_o
 	ls_private_dirs || exit 1
 	ls_state_init
+	ls_login_rows_init
 	ls_read_settings
 	ls_load_config
 	if [ "$LS_ENABLE" != 1 ]; then

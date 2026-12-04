@@ -5,7 +5,7 @@ LoginShield：类 fail2ban 的路由器登录防爆破插件。持续读取系�
 `iptables` / `ip6tables` 封禁来源 IP，到期自动解封。
 
 - 模块名：`loginshield`
-- 当前版本：`0.0.1`
+- 当前版本：`0.2.0`
 - 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca` / `ipq32` / `ipq64`
 - 规范条文见 [SPEC.md](SPEC.md)，实现取舍见 [DESIGN.md](DESIGN.md)
 
@@ -51,6 +51,8 @@ GET  /_temp/loginshield_log.txt  → 日志弹窗内容（以 LOGINSHIELD_LOG_EN
 | --- | --- |
 | `status` | `状态|守护|封禁数|失败数|累计封禁|链|丢包|版本|enable` |
 | `banlist` | 当前封禁列表 |
+| `loginlog` | 登录记录；单个参数 `jail,result,关键字,条数`（逗号分隔，空关键字用连续逗号） |
+| `clear_logins` | 清空登录记录（走日志弹窗流程） |
 | `web_submit` | 保存设置并重启守护进程 |
 | `restart` | 重启服务并回显过程 |
 | `disable` | 关闭防护并撤链 |
@@ -65,6 +67,7 @@ GET  /_temp/loginshield_log.txt  → 日志弹窗内容（以 LOGINSHIELD_LOG_EN
 | `loginshield_enable` | `0` | 总开关 |
 | `loginshield_ssh` | `1` | 监控 SSH 登录失败 |
 | `loginshield_web` | `1` | 监控 Web / App 登录失败 |
+| `loginshield_loginlog` | `1` | 记录 SSH / Web 认证成功与失败（登录记录） |
 | `loginshield_maxretry` | `5` | 1–100 |
 | `loginshield_findtime` | `600` | 30–86400 秒 |
 | `loginshield_bantime` | `600` | 30–2592000 秒 |
@@ -86,6 +89,7 @@ GET  /_temp/loginshield_log.txt  → 日志弹窗内容（以 LOGINSHIELD_LOG_EN
 | `/koolshare/configs/loginshield/history.db` | 每 IP 历史封禁次数 |
 | `/var/run/loginshield/bans.db` | 运行态权威封禁表 |
 | `/var/run/loginshield/fail.db` | 滑动窗口失败计数 |
+| `/var/run/loginshield/logins.db` | 登录记录（成功 / 失败，最近 2000 条） |
 | `/var/run/loginshield/events.log` | 最近封禁 / 解封事件 |
 | `/var/run/loginshield/loginshield.log` | 运行日志（>256KB 轮转） |
 | `/var/run/loginshield/daemon.pid` | 守护进程 pid |
@@ -100,12 +104,24 @@ GET  /_temp/loginshield_log.txt  → 日志弹窗内容（以 LOGINSHIELD_LOG_EN
 | dropbear 密码失败 | `Bad password attempt for 'root' from 1.2.3.4:50000` | +1 |
 | dropbear 公钥失败 | `Bad public key attempt ... from 1.2.3.4:50000` | +1 |
 | dropbear 用户不存在 | `Exit before auth from <1.2.3.4:50000>: Max auth tries reached` | 每会话 +1 |
+| dropbear 登录成功 | `Pubkey auth succeeded for 'jiajia' with key ... from 1.2.3.4:50000` | 记入登录记录 |
 | httpd 登录失败 | `HTTPD: [LOGIN][http][Web] fail (1.2.3.4)` | +1 |
 | httpd 验证码错误 | `HTTPD: [LOGIN][https][Web] captcha error (1.2.3.4)` | +1 |
+| httpd 登录成功 | `HTTPD: [LOGIN][https][Web] success (1.2.3.4)` | 记入登录记录 |
 | httpd 登录锁定 | `httpd login lock: Detect abnormal logins ... from 1.2.3.4` | +1（只计统计） |
 
 > 华硕官改固件的 SSH 是 **dropbear**，日志格式与 OpenSSH / `/var/log/auth.log` 完全不同。
-> 解析层只负责「提取地址 + 调用 `ls_handle_failure <ip> <jail>`」，不要在解析层写状态。
+> 解析层只负责「提取地址 / 用户名 / 结果 + 调用
+> `ls_handle_auth <ip> <jail> <result> <user> <reason>`」，不要在解析层写状态。
+
+`ls_handle_auth` 内部：
+
+1. 规范化地址（`ls_ip_norm`），非法地址直接丢弃；
+2. `ls_record_login` 写 `/var/run/loginshield/logins.db`（受 `loginshield_loginlog` 控制）；
+3. 只有 `fail` 且对应 ssh/web 防护开启时才调用 `ls_handle_failure` 进入阈值判定。
+
+因此「记录」与「防护」解耦：只开 SSH 防护时，关闭的 Web 防护不会吞掉 Web 登录记录
+（前提是固件确实写了对应 syslog 行）。
 
 ## 6. 防火墙
 
@@ -243,11 +259,27 @@ ui_end        写结束标记 LOGINSHIELD_LOG_END_9F3C —— 页面据此收尾
 - **自动轮询**：`refresh_bans()` 每 10 秒拉一次 `banlist`，页面上不提供「刷新」按钮；
   弹窗关闭（`hideALLoadingBar`）后也会立即刷一次，所以手动封禁/解封的结果能马上看到；
 - **高度由内容行数决定**，不设固定高度、不做内部滚动；
+- **统一列表样式**：封禁列表与登录记录共用 `.ls_list_table`（边框、行高、省略号、
+  列宽规则一致），内容与列标题字号为 `13px`，比页面正文（`14px`）小 1px；
 - **不加边框**：表格 `border="0"` 还不够，固件 `form_style.css` 给
   `.FormTable thead th / td` 写了 `border: 1px solid #222`，必须用
-  `.ls_ban_table th, .ls_ban_table td { border: 0 none !important; }` 压掉；
+  `.ls_list_table th, .ls_list_table td { border: 0 none !important; }` 压掉；
 - `colgroup` 按比例固定六列宽度，长文本 `text-overflow: ellipsis` 省略；
 - IP 列允许 `word-break: break-all`，IPv6 长地址不会撑破单元格。
+
+### 登录记录列表
+
+- 与封禁列表同样每 10 秒轮询 `loginlog`，筛选条件变化时立即重新拉取并重置计时器；
+- 筛选栏：来源（全部 / SSH / Web）、结果（全部 / 仅成功 / 仅失败）、关键字
+  （IP 或用户名，回车或「筛选」生效）、条数（50 / 100 / 200）；
+- 后端 `do_loginlog` 输出单行 `时间|来源|结果|IP|用户名|详情;`，前端按 `;` / `|` 拆分并用
+  `esc()` 输出；关键字在前后端都限制为 `[0-9A-Za-z.:_@-]`；
+- 网页把筛选条件打包成**一个** `params` 串 `jail,result,关键字,条数` 传给后端：
+  httpdb 把 params 拼进 shell 命令行，空字符串参数会被吞掉并导致后续参数错位；
+- 结果列用颜色区分（成功绿 / 失败红），详情把 `password` / `pubkey` / `maxauth` /
+  `captcha` / `lock` / `web` / `app` 映射成中文；
+- 「清空记录」走 `clear_logins`（与封禁动作相同的「先回执、再清空、最后写结束标记」流程），
+  弹窗关闭后自动刷新列表。
 
 ### 白名单输入框
 

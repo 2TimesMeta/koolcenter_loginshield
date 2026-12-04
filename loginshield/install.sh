@@ -142,6 +142,7 @@ echo_date "⚙️  写入默认设置（已有设置不会被覆盖）..."
 [ -z "$(dbus get ${MODULE}_enable)" ]     && dbus set ${MODULE}_enable=0
 [ -z "$(dbus get ${MODULE}_ssh)" ]        && dbus set ${MODULE}_ssh=1
 [ -z "$(dbus get ${MODULE}_web)" ]        && dbus set ${MODULE}_web=1
+[ -z "$(dbus get ${MODULE}_loginlog)" ]   && dbus set ${MODULE}_loginlog=1
 [ -z "$(dbus get ${MODULE}_ignore_lan)" ] && dbus set ${MODULE}_ignore_lan=1
 [ -z "$(dbus get ${MODULE}_increment)" ]  && dbus set ${MODULE}_increment=1
 [ -z "$(dbus get ${MODULE}_persist)" ]    && dbus set ${MODULE}_persist=1

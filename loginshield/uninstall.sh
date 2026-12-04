@@ -55,7 +55,7 @@ rm -f /var/lock/${MODULE}.lock
 
 #-------------------------- 3. 清理设置 ---------------------------------------
 echo_date "🧹 清理设置记录 ..."
-for K in enable ssh web ignore_lan increment persist maxretry findtime bantime \
+for K in enable ssh web loginlog ignore_lan increment persist maxretry findtime bantime \
          maxbantime maxbans whitelist version; do
 	dbus remove ${MODULE}_${K} >/dev/null 2>&1
 done

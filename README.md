@@ -6,7 +6,7 @@
 
 - 适用平台：koolshare 官改 Asuswrt（hnd / mtk / qca / ipq32 / ipq64），已在 **GT-AC5300 + 386_51529_koolcenter** 真机验证
 - 模块名：`loginshield`
-- 版本：`0.1.0`
+- 版本：`0.2.0`
 
 ![icon](loginshield/res/icon-loginshield.png)
 
@@ -27,6 +27,8 @@
   规则被别的脚本清掉也能自动恢复。
 - **实时列表**：网页显示当前封禁、来源、失败次数、剩余时间、封禁时间，可单条解封、
   手动永久封禁、一键清空。
+- **登录记录**：记录 SSH / Web 登录的**成功与失败**（时间、来源、结果、IP、用户名、
+  详情），网页可按来源 / 结果 / 关键字筛选，支持清空。
 - **诊断报告**：一键收集运行状态、策略、白名单、防火墙规则、最近事件、最近认证失败日志。
 
 ## 安装
@@ -61,6 +63,7 @@ sh /tmp/loginshield/install.sh
 | --- | --- | --- |
 | SSH 防护 | 开 | 监控 SSH 登录的密码 / 公钥失败 |
 | Web 防护 | 开 | 监控 Web 页面与 App 的登录失败 |
+| 记录登录历史 | 开 | 记录 SSH / Web 认证成功与失败，供网页「登录记录」筛选查看；关闭后不写入记录 |
 | 失败阈值 | 5 | 统计窗口内同一 IP 失败多少次后封禁，1–100 |
 | 统计窗口 | 600 秒 | 失败计数滑动窗口，30–86400 |
 | 封禁时长 | 600 秒 | 单次封禁时长，30–2592000 |
@@ -83,8 +86,10 @@ sh /tmp/loginshield/install.sh
 | dropbear 密码失败 | `dropbear[1234]: Bad password attempt for 'root' from 1.2.3.4:50000` | 每次 +1 |
 | dropbear 公钥失败 | `dropbear[1234]: Bad public key attempt for 'root' from 1.2.3.4:50000` | 每次 +1（若固件有该日志） |
 | dropbear 不存在的用户 | `dropbear[1234]: Exit before auth from <1.2.3.4:50000>: Max auth tries reached - user 'is invalid'` | 每个会话 +1 |
+| dropbear 登录成功 | `dropbear[1234]: Pubkey auth succeeded for 'jiajia' with key ... from 1.2.3.4:50000` | 记入登录记录，不计数 |
 | httpd 登录失败 | `HTTPD: [LOGIN][http][Web] fail (1.2.3.4)` | 每次 +1 |
 | httpd 验证码错误 | `HTTPD: [LOGIN][https][Web] captcha error (1.2.3.4)` | 每次 +1 |
+| httpd 登录成功 | `HTTPD: [LOGIN][https][Web] success (1.2.3.4)` | 记入登录记录，不计数 |
 | httpd 登录锁定 | `httpd login lock: Detect abnormal logins ... from 1.2.3.4 in login.` | +1（通常已封禁，只计入统计） |
 
 > 华硕官改固件的 SSH 服务是 **dropbear**，不是 OpenSSH；日志格式与
@@ -92,6 +97,11 @@ sh /tmp/loginshield/install.sh
 >
 > dropbear 对「不存在的用户名」只在会话退出时打印带 IP 的日志，因此按会话补记 1 次；
 > 已存在用户的每次失败仍按 `Bad password attempt` 逐次计数，不会重复计算。
+>
+> 「登录记录」只解析固件真正写进 syslog 的认证事件：SSH 来自 dropbear，Web 来自 httpd。
+> 部分固件（包括本插件验证用的 GT-AC5300 386 官改）的 httpd **不逐次打印** Web 登录
+> 成功 / 失败日志，只在触发登录锁定时打印带 IP 的 `Detect abnormal logins` 行；这类固件
+> 上 Web 侧能看到的记录主要是「登录锁定」事件，SSH 记录不受影响。
 
 ### 封禁动作
 
@@ -120,6 +130,7 @@ sh /tmp/loginshield/install.sh
 | `/koolshare/configs/loginshield/history.db` | 每个 IP 历史封禁次数（累进封禁） |
 | `/var/run/loginshield/bans.db` | 当前封禁表（运行态权威数据） |
 | `/var/run/loginshield/fail.db` | 滑动窗口失败计数 |
+| `/var/run/loginshield/logins.db` | 登录记录（成功 / 失败，最近 2000 条，tmpfs） |
 | `/var/run/loginshield/events.log` | 最近封禁 / 解封事件 |
 | `/var/run/loginshield/loginshield.log` | 运行日志（>256KB 轮转） |
 | `/tmp/upload/loginshield_log.txt` | 网页弹窗日志 / 诊断报告 |
@@ -131,6 +142,9 @@ sh /tmp/loginshield/install.sh
 sh /koolshare/scripts/loginshield_config.sh status
 # 当前封禁列表
 sh /koolshare/scripts/loginshield_config.sh banlist
+# 登录记录：全部 / 仅 SSH / 仅 Web；全部 / 仅成功 / 仅失败；关键字（IP 或用户名）；条数
+sh /koolshare/scripts/loginshield_config.sh loginlog
+sh /koolshare/scripts/loginshield_config.sh loginlog ssh fail 203.0.113.10 20
 # 手动永久封禁 / 解封
 sh /koolshare/scripts/loginshield_config.sh ban 203.0.113.10
 sh /koolshare/scripts/loginshield_config.sh unban 203.0.113.10
@@ -213,6 +227,9 @@ sh /tmp/ls-src/tests/test-core.sh
 - 解析依赖固件日志格式；更换固件或大版本升级后若日志格式变化，需要同步更新正则
   （集中改 `loginshield-daemon.sh` 的 `ls_process_line`）。
 - 手动封禁为永久；自动封禁按设置到期。
+- 登录记录保存在 tmpfs（`/var/run/loginshield/logins.db`），重启路由器后清空；最多保留
+  最近 2000 条。Web 登录记录依赖固件把 `HTTPD: [LOGIN]...` 写进 syslog，否则只能记录到
+  「登录锁定」事件。
 - 持久化使用绝对时间；开机早期系统时钟未校准（早于 2020 年）时会跳过恢复，避免
   把「1970 年的封禁」带到未来。
 - 默认白名单包含 `100.64.0.0/10`（CGNAT / Tailscale）；若你的 WAN 来源落在 CGNAT，

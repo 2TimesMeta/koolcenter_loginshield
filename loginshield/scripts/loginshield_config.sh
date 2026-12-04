@@ -304,6 +304,7 @@ apply_web_fields() {
 	loginshield_enable=$(set_bool enable "${loginshield_enable:-0}")
 	loginshield_ssh=$(set_bool ssh "${loginshield_ssh:-1}")
 	loginshield_web=$(set_bool web "${loginshield_web:-1}")
+	loginshield_loginlog=$(set_bool loginlog "${loginshield_loginlog:-1}")
 	loginshield_ignore_lan=$(set_bool ignore_lan "${loginshield_ignore_lan:-1}")
 	loginshield_increment=$(set_bool increment "${loginshield_increment:-1}")
 	loginshield_persist=$(set_bool persist "${loginshield_persist:-1}")
@@ -424,11 +425,84 @@ ls_date_from_epoch() {
 	TZ=UTC-8 date -d "@${e}" +'%m-%d %H:%M' 2>/dev/null || TZ=UTC-8 date -r "$e" +'%m-%d %H:%M' 2>/dev/null || echo "-"
 }
 
+ls_dt_from_epoch() {
+	local e
+	e=$(ls_uint "$1")
+	[ "$e" -gt 0 ] || { echo "-"; return 0; }
+	TZ=UTC-8 date -d "@${e}" +'%m-%d %H:%M:%S' 2>/dev/null || TZ=UTC-8 date -r "$e" +'%m-%d %H:%M:%S' 2>/dev/null || echo "-"
+}
+
+# 登录记录查询（网页 / 命令行共用）
+# 参数：jail(all|ssh|web) result(all|ok|fail) 关键字(IP 或用户名) 条数
+# 返回单行：time|jail|result|ip|user|reason;  （新的在前，字段均已限字符）
+do_loginlog() {
+	local jail result kw limit ts j r ip user reason n last_ts last_time
+	jail=${1:-all}
+	result=${2:-all}
+	kw=${3:-}
+	limit=${4:-}
+	case "$jail" in ssh|web) ;; *) jail=all ;; esac
+	case "$result" in ok|fail) ;; *) result=all ;; esac
+	[ -n "$limit" ] || limit=50
+	limit=$(ls_clamp_int "$limit" 1 300 50)
+	kw=$(printf '%s' "$kw" | tr -cd 'A-Za-z0-9.:_@%-')
+	[ ${#kw} -gt 40 ] && kw=$(printf '%s' "$kw" | cut -c1-40)
+	[ -f "$LS_LOGIN_DB" ] || return 0
+	n=0
+	last_ts=""
+	last_time=""
+	awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$LS_LOGIN_DB" 2>/dev/null |
+	while IFS='|' read -r ts j r ip user reason; do
+		[ -n "$ts" ] || continue
+		[ "$jail" = all ] || [ "$j" = "$jail" ] || continue
+		[ "$result" = all ] || [ "$r" = "$result" ] || continue
+		if [ -n "$kw" ]; then
+			case "$ip" in
+				*"$kw"*) ;;
+				*) case "$user" in *"$kw"*) ;; *) continue ;; esac ;;
+			esac
+		fi
+		# 同一秒的多条记录（暴力破解时很常见）只 fork 一次 date
+		if [ "$ts" != "$last_ts" ]; then
+			last_time=$(ls_dt_from_epoch "$ts")
+			last_ts=$ts
+		fi
+		printf '%s|%s|%s|%s|%s|%s;' "$last_time" "$j" "$r" "$ip" "$user" "$reason"
+		n=$((n + 1))
+		[ "$n" -ge "$limit" ] && break
+	done
+}
+
+# 网页参数用单个逗号分隔串传递（jail,result,关键字,条数）：
+# httpdb 会把 params 拼进 shell 命令行，空字符串参数会被 shell 吞掉导致后续参数
+# 错位，因此网页侧不传空参数；关键字本身已去掉逗号与 shell 元字符。
+do_loginlog_spec() {
+	local spec lj lres lkw llim
+	spec=$1
+	case "$spec" in
+		*,*,*,*)
+			lj=${spec%%,*}
+			spec=${spec#*,}
+			lres=${spec%%,*}
+			spec=${spec#*,}
+			lkw=${spec%%,*}
+			llim=${spec#*,}
+			;;
+		*)
+			lj=$spec
+			lres=all
+			lkw=""
+			llim=50
+			;;
+	esac
+	do_loginlog "$lj" "$lres" "$lkw" "$llim"
+}
+
 #-------------------------------------------------------------------------------
 # 诊断报告
 #-------------------------------------------------------------------------------
 build_diag() {
-	local now bans fails bantotal pid
+	local now bans fails bantotal pid _total _ok _fail
 	ls_load_config
 	ls_build_whitelist
 	now=$(ls_now)
@@ -445,11 +519,12 @@ build_diag() {
 	echo "  系统时间   : ${now}"
 	echo "===================================================================================="
 	echo ""
-	echo "[1/7] 运行状态"
+	echo "[1/8] 运行状态"
 	echo "------------------------------------------------------------------------------------"
 	printf '  启用开关   : %s\n' "$([ "$LS_ENABLE" = 1 ] && echo 开 || echo 关)"
 	printf '  SSH 防护   : %s\n' "$([ "$LS_SSH" = 1 ] && echo 开 || echo 关)"
 	printf '  Web 防护   : %s\n' "$([ "$LS_WEB" = 1 ] && echo 开 || echo 关)"
+	printf '  登录记录   : %s\n' "$([ "$LS_LOGINLOG" = 1 ] && echo 开 || echo 关)"
 	if ls_daemon_alive; then
 		printf '  守护进程   : 运行中（pid %s）\n' "$pid"
 	else
@@ -458,7 +533,7 @@ build_diag() {
 	printf '  perp 服务  : %s\n' "$(perp_status_text)"
 	printf '  运行时长   : %s 秒\n' "$(ls_uint "$(cut -d. -f1 /proc/uptime 2>/dev/null)")"
 	echo ""
-	echo "[2/7] 策略设置"
+	echo "[2/8] 策略设置"
 	echo "------------------------------------------------------------------------------------"
 	printf '  失败阈值   : %s 次 / %s 秒\n' "$LS_MAXRETRY" "$LS_FINDTIME"
 	printf '  封禁时长   : %s 秒\n' "$LS_BANTIME"
@@ -468,7 +543,7 @@ build_diag() {
 	printf '  封禁上限   : %s 条\n' "$LS_MAXBANS"
 	printf '  白名单条数 : %s\n' "$(printf '%s\n' "$LS_WL" | wc -w | tr -d ' ')"
 	echo ""
-	echo "[3/7] 防火墙"
+	echo "[3/8] 防火墙"
 	echo "------------------------------------------------------------------------------------"
 	printf '  链 LOGINSHIELD : %s\n' "$(ls_fw_chain_exists 4 && echo 存在 || echo 不存在)"
 	printf '  INPUT 跳转     : %s\n' "$(ls_fw_jump_exists 4 && echo 存在 || echo 不存在)"
@@ -480,7 +555,7 @@ build_diag() {
 	echo "  iptables -S ${LS_CHAIN}："
 	iptables -S "$LS_CHAIN" 2>/dev/null | sed 's/^/    /'
 	echo ""
-	echo "[4/7] 封禁与统计"
+	echo "[4/8] 封禁与统计"
 	echo "------------------------------------------------------------------------------------"
 	printf '  当前封禁   : %s 条\n' "$bans"
 	printf '  累计失败   : %s 次\n' "$fails"
@@ -503,7 +578,7 @@ build_diag() {
 		echo "  （当前没有封禁记录）"
 	fi
 	echo ""
-	echo "[5/7] 白名单"
+	echo "[5/8] 白名单"
 	echo "------------------------------------------------------------------------------------"
 	if [ "${LS_IGNORE_LAN:-1}" = 1 ]; then
 		echo "  内网 / 本机 / 链路本地 / CGNAT 默认放行：是"
@@ -522,7 +597,7 @@ build_diag() {
 		echo "  用户白名单：（空）"
 	fi
 	echo ""
-	echo "[6/7] 最近事件"
+	echo "[6/8] 最近事件"
 	echo "------------------------------------------------------------------------------------"
 	if [ -s "$LS_EVENTS" ]; then
 		tail -n 20 "$LS_EVENTS" | while IFS='|' read -r ts action ip jail detail; do
@@ -533,7 +608,26 @@ build_diag() {
 		echo "  （暂无事件）"
 	fi
 	echo ""
-	echo "[7/7] 系统与工具"
+	echo "[7/8] 登录记录"
+	echo "------------------------------------------------------------------------------------"
+	if [ -s "$LS_LOGIN_DB" ]; then
+		_total=$(wc -l < "$LS_LOGIN_DB" 2>/dev/null)
+		_ok=$(grep -c '|ok|' "$LS_LOGIN_DB" 2>/dev/null)
+		_fail=$(grep -c '|fail|' "$LS_LOGIN_DB" 2>/dev/null)
+		printf '  记录条数   : %s（成功 %s / 失败 %s）\n' "${_total:-0}" "${_ok:-0}" "${_fail:-0}"
+		echo ""
+		echo "  时间               来源  结果  IP                                     用户"
+		awk -F'|' '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$LS_LOGIN_DB" 2>/dev/null |
+			head -n 12 | while IFS='|' read -r ts jail res ip user reason; do
+				[ -n "$ts" ] || continue
+				printf '  %s  %-4s %-4s %-38s %s\n' "$(ls_dt_from_epoch "$ts")" "$(jail_label "$jail")" \
+					"$([ "$res" = ok ] && echo 成功 || echo 失败)" "$ip" "${user:--}"
+			done
+	else
+		echo "  （暂无登录记录）"
+	fi
+	echo ""
+	echo "[8/8] 系统与工具"
 	echo "------------------------------------------------------------------------------------"
 	printf '  主机型号   : %s\n' "$(nvram get productid 2>/dev/null)"
 	printf '  固件版本   : %s %s\n' "$(nvram get buildno 2>/dev/null)" "$(nvram get extendno 2>/dev/null)"
@@ -570,6 +664,9 @@ web_main() {
 			;;
 		banlist)
 			http_response "$(do_banlist)"
+			;;
+		loginlog)
+			http_response "$(do_loginlog_spec "$arg")"
 			;;
 		version)
 			http_response "v${PLUGIN_VER}"
@@ -625,6 +722,13 @@ web_main() {
 			http_response "$id"
 			ui_header
 			do_web_flush
+			ui_end
+			;;
+		clear_logins)
+			ui_reset
+			http_response "$id"
+			ui_header
+			do_web_clear_logins
 			ui_end
 			;;
 		log|diag)
@@ -721,6 +825,12 @@ do_web_flush() {
 	ui_line "✅ 已清空全部封禁（${n} 条）"
 }
 
+do_web_clear_logins() {
+	ls_load_config
+	ls_login_clear
+	ui_line "✅ 已清空全部登录记录"
+}
+
 #-------------------------------------------------------------------------------
 # 命令行 / init.d
 #-------------------------------------------------------------------------------
@@ -781,6 +891,10 @@ cli_main() {
 			do_banlist
 			echo
 			;;
+		loginlog)
+			do_loginlog "${arg:-all}" "${3:-all}" "${4:-}" "${5:-50}"
+			echo
+			;;
 		ban)
 			norm=$(ls_ip_norm "${arg:-}") || { echo "无效 IP：${arg:-空}"; exit 1; }
 			ip=${norm#*|}
@@ -809,7 +923,7 @@ cli_main() {
 			echo "v${PLUGIN_VER}"
 			;;
 		*)
-			echo "usage: $0 {start|stop|restart|start_nat|status|ban <ip>|unban <ip>|flush|diag|version}" >&2
+			echo "usage: $0 {start|stop|restart|start_nat|status|banlist|loginlog [ssh|web] [ok|fail] [关键字] [条数]|ban <ip>|unban <ip>|flush|diag|version}" >&2
 			exit 2
 			;;
 	esac

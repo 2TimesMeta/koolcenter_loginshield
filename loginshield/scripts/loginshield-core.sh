@@ -38,6 +38,7 @@ LS_BAN_DB=${LS_BAN_DB:-${LS_RUNDIR}/bans.db}
 LS_PERSIST_DB=${LS_PERSIST_DB:-${LS_CONFIG_DIR}/bans.db}
 LS_HIST_DB=${LS_HIST_DB:-${LS_CONFIG_DIR}/history.db}
 LS_FAIL_DB=${LS_FAIL_DB:-${LS_RUNDIR}/fail.db}
+LS_LOGIN_DB=${LS_LOGIN_DB:-${LS_RUNDIR}/logins.db}
 LS_STATS=${LS_STATS:-${LS_RUNDIR}/stats}
 LS_EVENTS=${LS_EVENTS:-${LS_RUNDIR}/events.log}
 LS_LOG=${LS_LOG:-${LS_RUNDIR}/${LS_MODULE}.log}
@@ -61,6 +62,7 @@ LS_LAN_DEFAULT="127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/
 LS_MAX_WHITELIST=64
 LS_MAX_FAILS=4096
 LS_MAX_EVENTS=800
+LS_MAX_LOGINS=2000
 
 #-------------------------------------------------------------------------------
 # 基础工具
@@ -129,7 +131,7 @@ ls_private_dirs() {
 }
 ls_read_settings() {
 	local key
-	for key in enable ssh web ignore_lan increment persist maxretry findtime bantime maxbantime maxbans whitelist; do
+	for key in enable ssh web loginlog ignore_lan increment persist maxretry findtime bantime maxbantime maxbans whitelist; do
 		export "loginshield_${key}=$(dbus get "loginshield_$key" 2>/dev/null)"
 	done
 }
@@ -198,12 +200,60 @@ ls_event() {
 }
 
 #-------------------------------------------------------------------------------
+# 登录记录（SSH / Web 认证成功与失败）
+#-------------------------------------------------------------------------------
+# 只保留安全字符：用户名与原因来自系统日志，可能被攻击者控制（例如伪造用户名），
+# 写入前先限字符集与长度，既不会破坏 "|" / ";" 行格式，也不会在网页上注入内容。
+ls_token_safe() {
+	printf '%s' "$1" | tr -cd 'A-Za-z0-9._@:-' | cut -c1-"${2:-32}"
+}
+
+# 记录一次认证事件：jail(ssh|web) result(ok|fail) ip user reason
+# 只有 daemon 写这个文件，不做锁；忙路径只追加一行，超限时保留最近一半。
+ls_record_login() {
+	local jail result ip user reason
+	[ "${LS_LOGINLOG:-1}" = 1 ] || return 0
+	jail=$1
+	result=$2
+	ip=$3
+	user=$4
+	reason=$5
+	printf '%s|%s|%s|%s|%s|%s\n' \
+		"$(ls_now)" "$jail" "$result" "$ip" \
+		"$(ls_token_safe "$user" 32)" "$(ls_token_safe "$reason" 16)" >> "$LS_LOGIN_DB" 2>/dev/null
+	case "${LS_LOGIN_ROWS:-0}" in ''|*[!0-9]*) LS_LOGIN_ROWS=0 ;; esac
+	LS_LOGIN_ROWS=$((LS_LOGIN_ROWS + 1))
+	if [ "$LS_LOGIN_ROWS" -gt "$LS_MAX_LOGINS" ]; then
+		tail -n $((LS_MAX_LOGINS / 2)) "$LS_LOGIN_DB" > "${LS_LOGIN_DB}.tmp" 2>/dev/null &&
+			mv -f "${LS_LOGIN_DB}.tmp" "$LS_LOGIN_DB" 2>/dev/null
+		LS_LOGIN_ROWS=$((LS_MAX_LOGINS / 2))
+	fi
+	return 0
+}
+
+# daemon 启动时把已有行数读进 LS_LOGIN_ROWS，避免每条记录都 wc -l
+ls_login_rows_init() {
+	local n
+	[ -f "$LS_LOGIN_DB" ] || { LS_LOGIN_ROWS=0; return 0; }
+	n=$(wc -l < "$LS_LOGIN_DB" 2>/dev/null)
+	LS_LOGIN_ROWS=$(ls_uint "${n:-0}")
+	return 0
+}
+
+ls_login_clear() {
+	: > "$LS_LOGIN_DB" 2>/dev/null
+	LS_LOGIN_ROWS=0
+	return 0
+}
+
+#-------------------------------------------------------------------------------
 # 配置
 #-------------------------------------------------------------------------------
 ls_load_config() {
 	LS_ENABLE=$(ls_is_on "${loginshield_enable:-0}" && echo 1 || echo 0)
 	LS_SSH=$(ls_is_on "${loginshield_ssh:-1}" && echo 1 || echo 0)
 	LS_WEB=$(ls_is_on "${loginshield_web:-1}" && echo 1 || echo 0)
+	LS_LOGINLOG=$(ls_is_on "${loginshield_loginlog:-1}" && echo 1 || echo 0)
 	LS_IGNORE_LAN=$(ls_is_on "${loginshield_ignore_lan:-1}" && echo 1 || echo 0)
 	LS_INCREMENT=$(ls_is_on "${loginshield_increment:-1}" && echo 1 || echo 0)
 	LS_PERSIST=$(ls_is_on "${loginshield_persist:-1}" && echo 1 || echo 0)
@@ -591,6 +641,7 @@ ls_state_init() {
 	mkdir -p /tmp/upload 2>/dev/null
 	[ -f "$LS_FAIL_DB" ] || : > "$LS_FAIL_DB"
 	[ -f "$LS_BAN_DB" ] || : > "$LS_BAN_DB"
+	[ -f "$LS_LOGIN_DB" ] || : > "$LS_LOGIN_DB"
 	[ -f "$LS_EVENTS" ] || : > "$LS_EVENTS"
 	[ -f "$LS_STATS" ] || printf '0|0\n' > "$LS_STATS"
 	return 0
@@ -1165,6 +1216,30 @@ ls_ban_restore() {
 #-------------------------------------------------------------------------------
 # 事件入口
 #-------------------------------------------------------------------------------
+# 处理一次认证事件（成功或失败）：先写登录记录，再看是否需要进入封禁判定。
+# 记录不受 ssh/web 防护开关影响（由 loginshield_loginlog 单独控制），
+# 这样只开一项防护时另一项的登录记录仍然完整。调用方不持锁。
+ls_handle_auth() {
+	local raw jail result user reason norm ip
+	raw=$1
+	jail=$2
+	result=$3
+	user=$4
+	reason=$5
+	[ -n "$raw" ] || return 0
+	norm=$(ls_ip_norm "$raw") || return 0
+	ip=${norm#*|}
+	ls_record_login "$jail" "$result" "$ip" "$user" "$reason"
+	[ "$result" = fail ] || return 0
+	case "$jail" in
+		ssh) [ "${LS_SSH:-0}" = 1 ] || return 0 ;;
+		web) [ "${LS_WEB:-0}" = 1 ] || return 0 ;;
+		*) return 0 ;;
+	esac
+	ls_handle_failure "$ip" "$jail"
+	return 0
+}
+
 # 处理一次认证失败：地址先规范化，白名单直接放过，达到阈值立即封禁。
 # 调用方不持锁；内部按需加锁。
 ls_handle_failure() {
