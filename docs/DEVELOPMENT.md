@@ -5,7 +5,7 @@ LoginShield：类 fail2ban 的路由器登录防爆破插件。持续读取系�
 `iptables` / `ip6tables` 封禁来源 IP，到期自动解封。
 
 - 模块名：`loginshield`
-- 当前版本：`0.2.0`
+- 当前版本：`0.2.1`
 - 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca` / `ipq32` / `ipq64`
 - 规范条文见 [SPEC.md](SPEC.md)，实现取舍见 [DESIGN.md](DESIGN.md)
 
